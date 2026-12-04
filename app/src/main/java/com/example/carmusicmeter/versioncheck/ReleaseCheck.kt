@@ -6,7 +6,11 @@ import org.json.JSONObject
 sealed class VersionCheck {
     data object NothingToCompare : VersionCheck()
     data object UpToDate : VersionCheck()
-    data class Available(val version: String) : VersionCheck()
+    data class Available(
+        val version: String,
+        val apkUrl: String,
+        val sha256: String,
+    ) : VersionCheck()
     data class Error(val message: String) : VersionCheck()
 
     fun text(): String = when (this) {
@@ -31,6 +35,7 @@ sealed class FetchBody {
 private const val UNSTABLE = "Релиз не стабильный"
 private const val BAD_TAG = "Номер версии не разбирается"
 private const val NO_APK = "В релизе нет APK"
+private const val NO_DIGEST = "В релизе нет контрольной суммы"
 private const val HTTP_ERROR = "Не удалось проверить версию"
 private const val TIMEOUT_ERROR = "Не удалось проверить версию: нет ответа"
 
@@ -58,10 +63,24 @@ fun interpretRelease(currentRaw: String, json: String): VersionCheck {
         ?: return VersionCheck.Error(BAD_TAG)
     if (!published.newerThan(current)) return VersionCheck.UpToDate
     val expected = "CarMusicMeter-$published.apk"
-    val assets = doc.optJSONArray("assets")
-    val found = assets != null && (0 until assets.length()).any { index ->
-        assets.optJSONObject(index)?.optString("name") == expected
-    }
-    if (!found) return VersionCheck.Error(NO_APK)
-    return VersionCheck.Available(published.toString())
+    val assets = doc.optJSONArray("assets") ?: return VersionCheck.Error(NO_APK)
+    val asset = (0 until assets.length())
+        .mapNotNull { assets.optJSONObject(it) }
+        .firstOrNull { it.optString("name") == expected }
+        ?: return VersionCheck.Error(NO_APK)
+    val url = asset.optString("browser_download_url")
+    val sha = parseSha256Digest(asset.optString("digest"))
+    if (url.isBlank() || sha == null) return VersionCheck.Error(NO_DIGEST)
+    return VersionCheck.Available(published.toString(), url, sha)
+}
+
+/** GitHub `digest` вида `sha256:<64 hex>`. Другой алгоритм — не сумма для установки. */
+fun parseSha256Digest(raw: String): String? {
+    val separator = raw.indexOf(':')
+    if (separator <= 0) return null
+    val algo = raw.substring(0, separator).trim()
+    val hex = raw.substring(separator + 1).trim().lowercase()
+    if (!algo.equals("sha256", ignoreCase = true)) return null
+    if (hex.length != 64 || hex.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
+    return hex
 }

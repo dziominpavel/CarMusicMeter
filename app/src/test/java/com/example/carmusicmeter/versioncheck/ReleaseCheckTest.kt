@@ -10,7 +10,14 @@ class ReleaseCheckTest {
     @Test
     fun `стабильный релиз новее и с apk предлагается`() {
         val result = interpretRelease("0.2.1", release("v0.3.0", apk = "CarMusicMeter-0.3.0.apk"))
-        assertEquals(VersionCheck.Available("0.3.0"), result)
+        assertEquals(
+            VersionCheck.Available(
+                "0.3.0",
+                "https://example.test/CarMusicMeter-0.3.0.apk",
+                SHA,
+            ),
+            result,
+        )
     }
 
     @Test
@@ -51,6 +58,28 @@ class ReleaseCheckTest {
     }
 
     @Test
+    fun `чужой алгоритм суммы не даёт адрес установки`() {
+        val result = interpretRelease(
+            "0.2.1",
+            release("v0.3.0", apk = "CarMusicMeter-0.3.0.apk", digest = "sha1:" + "ab".repeat(20)),
+        )
+        assertEquals(VersionCheck.Error("В релизе нет контрольной суммы"), result)
+    }
+
+    @Test
+    fun `успешная проверка не скачивает файл`() {
+        var calls = 0
+        val result = checkRelease("0.2.1") {
+            calls += 1
+            FetchBody.Success(release("v0.3.0", apk = "CarMusicMeter-0.3.0.apk"))
+        }
+        assertEquals(1, calls)
+        val offer = result as VersionCheck.Available
+        assertEquals("https://example.test/CarMusicMeter-0.3.0.apk", offer.apkUrl)
+        assertEquals(SHA, offer.sha256)
+    }
+
+    @Test
     fun `таймаут и код не 200 не разбираются как релиз`() {
         val timeout = checkRelease("0.2.1") { FetchBody.Timeout }
         val status = checkRelease("0.2.1") { FetchBody.Status(503) }
@@ -70,12 +99,21 @@ class ReleaseCheckTest {
         apk: String = "CarMusicMeter-0.9.0.apk",
         draft: Boolean = false,
         prerelease: Boolean = false,
+        digest: String = "sha256:$SHA",
     ): String = """
         {
           "tag_name": "$tag",
           "draft": $draft,
           "prerelease": $prerelease,
-          "assets": [{ "name": "$apk" }]
+          "assets": [{
+            "name": "$apk",
+            "browser_download_url": "https://example.test/$apk",
+            "digest": "$digest"
+          }]
         }
     """.trimIndent()
+
+    private companion object {
+        const val SHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }
 }

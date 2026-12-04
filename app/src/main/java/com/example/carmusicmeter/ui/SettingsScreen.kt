@@ -33,15 +33,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.carmusicmeter.AppVersion
 import com.example.carmusicmeter.BuildConfig
+import com.example.carmusicmeter.versioncheck.DownloadResult
 import com.example.carmusicmeter.versioncheck.GithubReleaseClient
+import com.example.carmusicmeter.versioncheck.VersionCheck
 import com.example.carmusicmeter.versioncheck.checkRelease
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.example.carmusicmeter.versioncheck.chooseInstallStep
+import com.example.carmusicmeter.versioncheck.digestAccepted
+import com.example.carmusicmeter.versioncheck.downloadApk
 import com.example.carmusicmeter.data.LiveState
 import com.example.carmusicmeter.data.StorageStats
 import com.example.carmusicmeter.ui.theme.StatusOk
 import com.example.carmusicmeter.ui.theme.StatusWarn
+import androidx.core.content.FileProvider
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -191,26 +198,79 @@ fun SettingsScreen(
         SectionCard("О приложении") {
             val scope = rememberCoroutineScope()
             var checking by remember { mutableStateOf(false) }
+            var downloading by remember { mutableStateOf(false) }
             var versionStatus by remember { mutableStateOf("") }
+            var offer by remember { mutableStateOf<VersionCheck.Available?>(null) }
             KeyValueRow("Версия", AppVersion.name(context))
             KeyValueRow("Сборка", BuildConfig.BUILD_DATE)
             OutlinedButton(
                 onClick = {
-                    if (checking) return@OutlinedButton
+                    if (checking || downloading) return@OutlinedButton
                     checking = true
                     versionStatus = "Проверка…"
+                    offer = null
                     val installed = AppVersion.name(context)
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             checkRelease(installed) { GithubReleaseClient.fetch() }
                         }
+                        offer = result as? VersionCheck.Available
                         versionStatus = result.text()
                         checking = false
                     }
                 },
-                enabled = !checking,
+                enabled = !checking && !downloading,
             ) {
                 Text(if (checking) "Проверка…" else "Проверить версию")
+            }
+            if (offer != null) {
+                OutlinedButton(
+                    onClick = {
+                        val current = offer ?: return@OutlinedButton
+                        if (downloading || checking) return@OutlinedButton
+                        downloading = true
+                        versionStatus = "Скачивание…"
+                        scope.launch {
+                            val message = withContext(Dispatchers.IO) {
+                                val dir = File(context.cacheDir, "app-update")
+                                val file = File(dir, "update.apk")
+                                when (val loaded = downloadApk(current.apkUrl, file)) {
+                                    is DownloadResult.Failed -> loaded.message
+                                    is DownloadResult.Ready -> {
+                                        if (!digestAccepted(loaded.sha256, current.sha256)) {
+                                            file.delete()
+                                            "Архив повреждён: контрольная сумма не совпала"
+                                        } else {
+                                            "ready"
+                                        }
+                                    }
+                                }
+                            }
+                            if (message == "ready") {
+                                val file = File(context.cacheDir, "app-update/update.apk")
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    file,
+                                )
+                                val canInstall = context.packageManager.canRequestPackageInstalls()
+                                val step = chooseInstallStep(canInstall, context.packageName, uri.toString())
+                                context.startActivity(step.toIntent())
+                                versionStatus = if (canInstall) {
+                                    "Открыт установщик"
+                                } else {
+                                    "Разрешите установку из этого приложения"
+                                }
+                            } else {
+                                versionStatus = message
+                            }
+                            downloading = false
+                        }
+                    },
+                    enabled = !downloading && !checking,
+                ) {
+                    Text(if (downloading) "Скачивание…" else "Скачать и установить")
+                }
             }
             if (versionStatus.isNotEmpty()) {
                 Text(
