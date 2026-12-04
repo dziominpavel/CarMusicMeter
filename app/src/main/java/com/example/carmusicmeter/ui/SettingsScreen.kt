@@ -14,12 +14,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,6 +33,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.carmusicmeter.AppVersion
 import com.example.carmusicmeter.BuildConfig
+import com.example.carmusicmeter.versioncheck.GithubReleaseClient
+import com.example.carmusicmeter.versioncheck.checkRelease
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.carmusicmeter.data.LiveState
 import com.example.carmusicmeter.data.StorageStats
 import com.example.carmusicmeter.ui.theme.StatusOk
@@ -181,8 +189,36 @@ fun SettingsScreen(
         }
 
         SectionCard("О приложении") {
+            val scope = rememberCoroutineScope()
+            var checking by remember { mutableStateOf(false) }
+            var versionStatus by remember { mutableStateOf("") }
             KeyValueRow("Версия", AppVersion.name(context))
             KeyValueRow("Сборка", BuildConfig.BUILD_DATE)
+            OutlinedButton(
+                onClick = {
+                    if (checking) return@OutlinedButton
+                    checking = true
+                    versionStatus = "Проверка…"
+                    val installed = AppVersion.name(context)
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            checkRelease(installed) { GithubReleaseClient.fetch() }
+                        }
+                        versionStatus = result.text()
+                        checking = false
+                    }
+                },
+                enabled = !checking,
+            ) {
+                Text(if (checking) "Проверка…" else "Проверить версию")
+            }
+            if (versionStatus.isNotEmpty()) {
+                Text(
+                    text = versionStatus,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
     }
